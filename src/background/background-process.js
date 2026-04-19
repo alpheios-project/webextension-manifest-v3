@@ -11,10 +11,8 @@ import StateRequest from '@/lib/messaging/request/state-request.js'
 export default class BackgroundProcess {
   constructor () {
     this.contextMenu = new ContextMenu()
-
     this.tabs = new Map() // A list of tabs that have content script loaded
     this.tab = undefined // A tab that is currently active in a browser window
-
     this.messagingService = new MessagingService()
   }
 
@@ -144,7 +142,7 @@ export default class BackgroundProcess {
   setMenuForTab (tab) {
     if (!tab) {
       this.contextMenu.setInitialState()
-      return 
+      return
     }
 
     const tabId = tab.tabObj.tabId
@@ -181,11 +179,11 @@ export default class BackgroundProcess {
     this.messagingService.sendRequestToTab(new StateRequest(tab), 10000, tab.tabObj.tabId).then(
       message => {
         const contentState = TabScript.readObject(message.body)
-        if (contentState.isDeactivated() && !contentState.isEmbedLibActive()) {  
+        if (contentState.isDeactivated() && !contentState.isEmbedLibActive()) {
           this.setDefaultTabState(tab)
         } else {
           tab.update(contentState)
-        } 
+        }
         this.updateUI(tab)
       },
       error => {
@@ -220,12 +218,12 @@ export default class BackgroundProcess {
     contentState.updateTabObject(sender.tab.id, sender.tab.windowId)
     if (!contentState.isPending()) {
       /*
-        If we receive a message with the PENDING state, this means that controller is not fully
-        initialized yet. Because of this, it has no valid state at the moment and most of its state
-        information presents no value and should be ignored. Except for the one piece: whether an
-        embedded library is active on a page. Due to presence of an embedded library attribute
-        content script can discover that early, and it's useful for us to pick up this info
-        in order to update our UI.
+      If we receive a message with the PENDING state, this means that controller is not fully
+      initialized yet. Because of this, it has no valid state at the moment and most of its state
+      information presents no value and should be ignored. Except for the one piece: whether an
+      embedded library is active on a page. Due to presence of an embedded library attribute
+      content script can discover that early, and it's useful for us to pick up this info
+      in order to update our UI.
       */
 
       if (!contentState.isEmbedLibActive()) {
@@ -304,9 +302,11 @@ export default class BackgroundProcess {
     if (details.previousVersion) {
       browser.tabs.query({}).then((tabs) => {
         tabs.forEach((t) => {
-          ExecuteDocEventSupport.reloadAlpheiosOnContent(tabObj.tabId, this.messagingService)
+          ExecuteDocEventSupport.reloadAlpheiosOnContent(t.id, this.messagingService)
         })
       })
     }
   }
 }
+
+
