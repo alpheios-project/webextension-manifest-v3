@@ -1,0 +1,176 @@
+# Build and release workflow for alpheios-project/webextension-manifest-v3.
+#
+# Modeled on .github/workflows/main.yml in alpheios-project/webextension,
+# adapted for the V3 / Vite / npm-workspaces toolchain.
+#
+# What it does:
+#   1. Checks out this repo and alpheios-core (incr-3.5.x by default) side-by-side
+#      so the `"@alpheios-core/components": "file:../alpheios-core/packages/components"`
+#      reference in package.json resolves correctly.
+#   2. Builds alpheios-core (which builds @alpheios-core/components and its workspace siblings).
+#   3. Installs and builds this webextension.
+#   4. Zips dist/ and publishes a pre-release on GitHub with the zip attached.
+
+name: Release Build
+
+on:
+  push:
+    branches: [main, qa, production]
+  workflow_dispatch:
+    inputs:
+      core_branch:
+        description: "Branch of alpheios-core to build against"
+        required: true
+        default: "incr-3.5.x"
+      prerelease:
+        description: "Mark the GitHub release as a pre-release"
+        type: boolean
+        default: true
+
+env:
+  # Default branch of alpheios-core. workflow_dispatch can override; pushes use this.
+  CORE_BRANCH_DEFAULT: "incr-3.5.x"
+  NODE_VERSION: "20"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # needed to create the GitHub release
+
+    steps:
+      - name: Resolve alpheios-core branch
+        id: resolve
+        run: |
+          BRANCH="${{ github.event.inputs.core_branch }}"
+          if [ -z "$BRANCH" ]; then
+            BRANCH="${{ env.CORE_BRANCH_DEFAULT }}"
+          fi
+          echo "core_branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "Building against alpheios-core@${BRANCH}"
+
+      - name: Checkout webextension-manifest-v3
+        uses: actions/checkout@v4
+        with:
+          path: webextension-manifest-v3
+
+      - name: Checkout alpheios-core (${{ steps.resolve.outputs.core_branch }})
+        uses: actions/checkout@v4
+        with:
+          repository: alpheios-project/alpheios-core
+          ref: ${{ steps.resolve.outputs.core_branch }}
+          path: alpheios-core
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: |
+            webextension-manifest-v3/package-lock.json
+            alpheios-core/package-lock.json
+
+      - name: Compute build name
+        id: build_info
+        working-directory: webextension-manifest-v3
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          BUILD_NAME="v${PKG_VERSION}-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          echo "build_name=${BUILD_NAME}" >> "$GITHUB_OUTPUT"
+          echo "pkg_version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Computed build name: ${BUILD_NAME}"
+
+      # --- Build alpheios-core first ----------------------------------------
+      # Its workspace install resolves @alpheios-core/* siblings against each
+      # other; running `npm run build` produces packages/components/dist/...
+      # which the file: reference in this repo's package.json then consumes.
+      - name: Install alpheios-core workspace
+        working-directory: alpheios-core
+        run: npm install
+
+      - name: Build alpheios-core packages
+        working-directory: alpheios-core
+        run: npm run build
+
+      # --- Build this webextension ------------------------------------------
+      - name: Install webextension dependencies
+        working-directory: webextension-manifest-v3
+        # The file: ref to ../alpheios-core/packages/components resolves here.
+        # If npm complains about unresolved @alpheios-core/* peers of components,
+        # see NOTES at the bottom of this file for the npm pack fallback.
+        run: npm install
+
+      - name: Build webextension distribution
+        working-directory: webextension-manifest-v3
+        run: npm run build
+
+      # --- Package and release ----------------------------------------------
+      - name: Package dist/ as zip
+        working-directory: webextension-manifest-v3
+        run: |
+          if [ ! -d dist ]; then
+            echo "::error::dist/ was not produced by the build"
+            exit 1
+          fi
+          (cd dist && zip -r ../dist.zip .)
+          ls -la dist.zip
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.build_info.outputs.build_name }}
+          name: Release ${{ steps.build_info.outputs.build_name }}
+          body: |
+            Automated build of webextension-manifest-v3
+            Built against alpheios-core@${{ steps.resolve.outputs.core_branch }}
+            Commit: ${{ github.sha }}
+          prerelease: ${{ github.event.inputs.prerelease != 'false' }}
+          files: webextension-manifest-v3/dist.zip
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+# ----------------------------------------------------------------------------
+# NOTES
+#
+# 1. No new secrets are required: GITHUB_TOKEN is provided automatically.
+#    The original workflow consumed AUTH0_CLIENT_ID and AUTH0_SAFARI_CLIENT_ID
+#    via scripts/update_env.sh; this V3 workflow has no env-injection step
+#    because V3's package.json doesn't currently call for it. Re-add an
+#    "update env" step here once auth integration lands in V3, mirroring
+#    the original main.yml lines 19-20.
+#
+# 2. File-reference dependency caveat:
+#    package.json declares
+#        "@alpheios-core/components": "file:../alpheios-core/packages/components"
+#    Modern npm (>=7) will symlink that directory into node_modules and trust
+#    that the package's own @alpheios-core/* workspace siblings are resolved
+#    inside the alpheios-core checkout. This works as long as alpheios-core
+#    was installed and built first (which this workflow ensures).
+#
+#    If a future change starts producing "unresolved dependency" failures at
+#    the webextension install step, the robust fallback is to npm pack the
+#    components package after building alpheios-core and install the tarball:
+#
+#        - name: Pack alpheios-core components
+#          working-directory: alpheios-core/packages/components
+#          run: |
+#            npm pack
+#            echo "TARBALL=$(ls alpheios-core-components-*.tgz)" >> "$GITHUB_ENV"
+#
+#    then change the webextension's package.json reference to the tarball, or
+#    use `npm install --no-save ../alpheios-core/packages/components/<tarball>`.
+#
+# 3. Branch / core-branch mapping:
+#    The original workflow keyed the alpheios-core branch off the pushed
+#    branch name (qa -> qa, production -> production). V3 currently has only
+#    a `main` branch and incr-3.5.x is in active development on alpheios-core,
+#    so this workflow pins to incr-3.5.x by default. To restore name-mirroring
+#    behavior, replace the "Resolve alpheios-core branch" step with:
+#
+#        BRANCH="${{ github.event.inputs.core_branch || github.ref_name }}"
+#
+#    and add a fallback to incr-3.5.x for branches that don't exist on
+#    alpheios-core.
+#
+# 4. Triggering manually:
+#    Use the Actions tab -> "Release Build" -> Run workflow to specify a
+#    different core_branch or to mark the release as non-pre-release.
