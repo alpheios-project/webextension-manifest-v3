@@ -51,15 +51,21 @@ export default class BrowserActionSupport {
 
   static setBadgeState (tab) {
     // console.info('setBadgeState - started')
-    const badgeState = tab ? tab.isActive() && !tab.isEmbedLibActive() : false
+    // The badge must be scoped to a specific tab. Calling setBadgeText et al.
+    // without a tabId sets the *global* default badge, which then bleeds onto
+    // every other tab; once Alpheios is activated on one tab, every tab shows
+    // the "On" badge. With no tab to act on, there's nothing for us to do.
+    if (!tab) return
+    const tabId = tab.tabObj.tabId
+    const badgeState = tab.isActive() && !tab.isEmbedLibActive()
     if (badgeState) {
-      browser.action.setBadgeText({ text: 'On' })
-      browser.action.setBadgeBackgroundColor({ color: [252, 20, 20, 255] })
+      browser.action.setBadgeText({ text: 'On', tabId })
+      browser.action.setBadgeBackgroundColor({ color: [252, 20, 20, 255], tabId })
       if (browser.action.setBadgeTextColor) {
-        browser.action.setBadgeTextColor({ color: '#fff' })
+        browser.action.setBadgeTextColor({ color: '#fff', tabId })
       }
     } else {
-      browser.action.setBadgeText({ text: '' })
+      browser.action.setBadgeText({ text: '', tabId })
     }
   }
 }
