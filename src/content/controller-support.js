@@ -18,7 +18,7 @@ export default class ControllerSupport {
       mode: mode
     })
 
-    appController.registerModule(AuthModule, { auth: new BgAuthenticator(messagingService) })
+    appController.registerModule(AuthModule, { auth: null })
     appController.registerModule(PanelModule, {
       mountPoint: '#alpheios-panel' // To what element a panel will be mounted
     })
